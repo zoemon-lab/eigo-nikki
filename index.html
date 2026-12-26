@@ -191,6 +191,63 @@ b.onclick=async()=>{const keys=Object.keys(localStorage).filter(mine);const r=aw
  if(r.v===1){const data={};keys.forEach(k=>data[k]=localStorage.getItem(k));const d=new Date();download(`${slug}_バックアップ_${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}.json`,JSON.stringify({app:slug,at:d.toISOString(),data}))}
  if(r.v===2){const f=await pickFile('.json,application/json');if(!f)return;let o;try{o=JSON.parse(f.text)}catch(e){toast('読みこめないファイルです');return}if(!o||!o.data||(o.app&&o.app!==slug)){toast('このアプリのバックアップではありません');return}if(!await confirmBox('いまのデータをバックアップの内容に置きかえます。よろしいですか？','もどす'))return;Object.keys(localStorage).filter(mine).forEach(k=>localStorage.removeItem(k));Object.entries(o.data).forEach(([k,v])=>{if(mine(k))localStorage.setItem(k,v)});location.reload()}}})();
 
+/*OS 打ってすぐ別のらんやボタンを押しても、1回目で効くようにする
+  ・らんを出るときの作り直し（change → render）は、押し終わるまで待つ
+  ・作り直すときも、いま使っている物（押した相手・入ったばかりのらん・動かしているつまみや日付・打っている途中のらん）だけは消さずに残し、まわりを新しくする
+  ・残せないときは、新しい画面の同じ相手にとどけ直す。それもなければ、いままでどおり */
+(function(){const IH=Object.getOwnPropertyDescriptor(Element.prototype,'innerHTML');if(!IH)return;
+let draw=null;try{if(typeof render==='function')draw=render}catch(e){}
+const on=(t,f,c=true)=>window.addEventListener(t,f,c);
+const FLD='input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]):not([type=file]),textarea,select,[contenteditable]:not([contenteditable=false])',fld=e=>!!e&&e.nodeType===1&&e.matches(FLD);
+const typ=e=>fld(e)&&!/^(range|color|date|time|month|week|datetime-local|select-one|select-multiple)$/.test(e.type),knob=e=>/^(range|color|date|time|month|week|datetime-local)$/.test(e.target.type),use=e=>fld(e)&&e.tagName!=='SELECT'?e:null; // 字を打つらんか／つまみ・日付・時刻か（どれも、1つ動かすたびに change が来る）
+let hot=null,act=null,comp=false,press=null,out=false,ent=false,tab=false,wait=null,free=null; // 入ったばかりのらん（Tab で進んだ物も）／打っている途中のらん／変換中か／いまの押し／らんを出る途中か／Enterか／Tabか／待っている作り直し／残す仕かけをはずす関数
+const own=new WeakSet();Element.prototype.addEventListener=function(...a){own.add(this);return EventTarget.prototype.addEventListener.apply(this,a)}; // じかに聞き手をつけた物は残さない（作り直しのたびに二重につくため）
+const names=(e,w)=>[...e.attributes].filter(a=>/^(id|name|data-.+)$/.test(a.name)).map(a=>a.name+'='+(w&&a.name==='data-copy'&&a.value.length>30?'':a.value)).sort().join('|');
+// root の中の el を「名前のある親＋そこからの道すじ」で言いあらわし、別の中身から同じ物をさがす関数を返す。「コピー」ボタンが持っている長い文は、打った字で変わるので、見つからないときだけ中身のちがいを見ない（w）
+function spot(el,root,w){const path=[];let q=el;while(q!==root&&!names(q)){path.unshift([...q.parentNode.children].indexOf(q));q=q.parentNode}
+ const k=q===root?'':names(q,w),same=r=>[...r.querySelectorAll(q.tagName)].filter(e=>names(e,w)===k),L=k?same(root):[],i=L.indexOf(q),z=!w&&k&&k!==names(q,1)&&spot(el,root,1);
+ return r=>{const m=find(r);return m||z&&z(r)||null};
+ function find(r){let m=r;if(k){const C=same(r);if(C.length!==L.length)return null;m=C[i]}for(const j of path)m=m&&m.children[j];return m&&m.tagName===el.tagName&&m.type===el.type?m:null}}
+const attrs=(o,n)=>{for(const a of [...o.attributes])if(!n.hasAttribute(a.name)&&!(a.name==='open'&&o.tagName==='DETAILS'))o.removeAttribute(a.name);for(const a of n.attributes)if(o.getAttribute(a.name)!==a.value)o.setAttribute(a.name,a.value)};
+// p の中身を h に入れかえる。el とその親だけは、いまの物を残す
+function swap(p,h,el){const t=p.cloneNode(false);IH.set.call(t,h);const m=spot(el,p)(t);if(!m||el.tagName==='CANVAS')return false;const L=[];let o=el,n=m;
+ while(o!==p&&n!==t){if(o.tagName!==n.tagName||own.has(o))return false;L.push([o,n]);o=o.parentNode;n=n.parentNode}if(o!==p||n!==t)return false;
+ const f=fld(el),v=m.value,si=m.selectedIndex,ck=el.checked;if((!f||si!=null)&&el.innerHTML!==m.innerHTML)el.replaceChildren(...m.childNodes);
+ for(const [a,b] of L){const P=a.parentNode,Q=b.parentNode;while(a.previousSibling)a.previousSibling.remove();while(a.nextSibling)a.nextSibling.remove();while(Q.firstChild!==b)P.insertBefore(Q.firstChild,a);while(b.nextSibling)P.appendChild(b.nextSibling);attrs(a,b)}
+ if(el.tagName==='TEXTAREA'&&el.defaultValue!==m.defaultValue)el.defaultValue=m.defaultValue;if(si!=null){if(el.selectedIndex!==si)el.selectedIndex=si}else if(f&&v!=null&&el.value!==v&&!comp)el.value=v;if(ck!=null&&el.checked!==ck)el.checked=ck;return true}
+// el を残す仕かけをかける。free() ではずし、残った el か、新しい画面の同じ相手を返す
+function hold(el){if(free||!el||!el.isConnected||el===document.body||!document.body.contains(el))return;const U=[],at=spot(el,document.body);
+ for(let p=el.parentNode;p!==document.body;p=p.parentNode)U.push(p);
+ U.forEach(p=>Object.defineProperty(p,'innerHTML',{configurable:true,get(){return IH.get.call(p)},set(h){let ok=false;if(p.isConnected&&p.contains(el))try{ok=swap(p,h,el)}catch(e){}if(!ok)IH.set.call(p,h)}}));
+ free=()=>{free=null;U.forEach(p=>{delete p.innerHTML});return el.isConnected?el:at(document.body)}}
+function keep(el,f){if(free||!el)return f();const fo=document.activeElement===el;let s=null;try{s=[el.selectionStart,el.selectionEnd]}catch(e){}hold(el);
+ try{return f()}finally{const n=free?free():el;if(n!==el&&hot===el)hot=n;if(n&&fo){if(document.activeElement!==n)n.focus({preventScroll:true});if(s&&s[0]!=null&&!comp&&n.selectionStart!==s[0])try{n.setSelectionRange(...s)}catch(e){}}}}
+function flush(){if(!wait)return;const w=wait,x=scrollX,y=scrollY,a=document.activeElement;wait=null;keep(hot||a!==document.body&&a,()=>draw(...w));if(scrollX!==x||scrollY!==y)scrollTo(x,y)}
+function rest(){flush();if(free)free();press=null}
+if(draw)render=function(...a){if(out){if(!wait&&!press)setTimeout(rest,0);wait=a;return}wait=null;return keep(hot||(comp||!window.event)&&act===document.activeElement&&act,()=>draw(...a))}; // 打っている途中のらんを残すのは、変換中と、少しおくれて作り直すとき（タイマーなど）だけ
+// h の上に窓などがかぶさっているか（小さなお知らせは数えない）
+function cover(h,x,y){const r=h.getBoundingClientRect(),c=(v,a,b)=>Math.max(a+1,Math.min(b-1,v));let q=document.elementFromPoint(c(x,r.left,r.right),c(y,r.top,r.bottom));if(!q)return true;
+ for(;q&&!q.contains(h)&&!h.contains(q);q=q.parentElement){const b=q.getBoundingClientRect();if(q.tagName==='DIALOG'||b.width>innerWidth*.9&&b.height>innerHeight*.9)return true}return false}
+// 押し終わり：待たせた作り直しをして、押した相手に1回だけ click をとどける
+function fin(e){const p=press;if(!p)return;flush();const h=free?free():p.el,hit=!!e&&p.el.contains(e.target);press=null;if(!p.on||p.far&&!hit)return;
+ const f=fld(h),c=h&&h.closest('button,input,select,textarea'),no=!h||!!c&&c.disabled,a=document.activeElement,mv=h!==p.el||!hit&&!h.contains(document.elementFromPoint(p.x,p.y));if(f)hot=h;
+ if(mv&&h&&cover(h,p.x,p.y))return;if(e&&(mv||no)){e.stopImmediatePropagation();e.preventDefault()}if(no)return; // mv：入れかわった・ずれた・お知らせが重なった　no：なくなった・押せなくなった
+ if(mv&&!f){if(!p.b)h.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true,view:window,detail:1,clientX:p.x,clientY:p.y}));return}
+ if(f&&(a===document.body||a===p.a)){h.focus();try{h.setSelectionRange(h.value.length,h.value.length)}catch(x){}}}
+on('mousedown',e=>{if(press)rest();const a=document.activeElement,el=e.target;ent=tab=false;press={el,a,x:e.clientX,y:e.clientY,b:e.button,on:typ(a)&&!a.contains(el)};if(press.on)hold(el)});
+on('contextmenu',()=>{if(press)press.b=2});
+on('mouseup',e=>{const p=press;if(!p)return;p.far=Math.hypot(e.clientX-p.x,e.clientY-p.y)>9;setTimeout(()=>{if(press===p)fin(null)},0)});
+on('click',e=>{if(e.isTrusted&&!out)fin(e)});
+on('mousemove',e=>{if(press&&!e.buttons)rest()});
+['blur','dragend'].forEach(t=>on(t,e=>{if(press&&(e.target===window||t==='dragend'))rest()}));
+on('change',e=>{out=e.isTrusted&&!ent&&typ(e.target)&&document.activeElement!==e.target;if(out)setTimeout(()=>{out=false},0)});
+on('change',()=>{out=false},false);
+on('focusin',e=>{comp=false;if(!out)hot=tab||fld(e.target)?e.target:null});
+on('focusout',e=>{if(e.target===hot)hot=null;act=null;comp=false});
+on('keydown',e=>{ent=e.key==='Enter';tab=e.key==='Tab';hot=null;act=ent&&!e.isComposing&&e.keyCode!==229?null:use(e.target)});on('keyup',()=>{ent=false});
+on('input',e=>{hot=null;act=use(e.target)});on('compositionstart',e=>{hot=null;act=e.target;comp=true});on('compositionend',()=>{comp=false});
+['input','change'].forEach(t=>{on(t,e=>{if(knob(e)){hold(e.target);setTimeout(()=>{if(free&&!press)free()},0)}});on(t,e=>{if(free&&knob(e)&&!(press&&press.on))free()},false)});
+})();/*/OS*/
 /* ===== このアプリ ===== */
 const KEY='eigo-nikki.v1';
 const TOP=['週末にしたこと','好きな食べ物','部活・習いごと','今日の天気','学校であったこと','家族のこと','行ってみたい場所','うれしかったこと','明日の予定','好きなもの','最近読んだ本・見た動画','季節のこと'];
@@ -219,7 +276,7 @@ function vWrite(){const d=D();const e=S.ents[d]||{en:'',ja:'',topic:TOP[parseD(d
  $('#main').innerHTML=`<div class="two" style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px"><div class="card"><div class="row"><button class="btn sm" data-dd="-1">◀</button><h2 style="margin:0">${jpD(d)}</h2><button class="btn sm" data-dd="1" ${d>=today()?'disabled':''}>▶</button><span class="sep"></span><select class="inp" id="topic" style="width:auto">${TOP.map(t=>`<option ${e.topic===t?'selected':''}>${t}</option>`).join('')}</select></div><div class="small muted" style="margin:4px 0">今日のテーマ：<b>${esc(e.topic)}</b>　3文が目安</div><textarea class="ta" id="en" rows="6" spellcheck="true" placeholder="Today I ...">${esc(e.en)}</textarea><div class="row small" style="margin:4px 0"><b>${ws.length}語</b>・${ns}文${ns>=3?' ✅':''}<span class="sep"></span>${nw.length&&Object.keys(S.ents).some(k=>k<d)?`<span style="color:#15803d">はじめて使った単語 ${nw.length}：${nw.slice(0,8).map(esc).join(', ')}</span>`:''}</div><div class="fld"><b class="small">言いたいこと（日本語メモ）</b><textarea class="inp w100" id="ja" rows="2" placeholder="英語にしたいことを日本語で">${esc(e.ja||'')}</textarea></div><div id="cks">${checks(e.en).map(([c,m])=>`<div class="ck2 ${c}">${c==='g'?'✅':'⚠️'} ${esc(m)}</div>`).join('')}</div></div>
  <div><div class="card"><h4 style="margin-top:0">書き出し</h4><div class="wb">${STARTS.map(s=>`<button data-ins="${esc(s)}">${esc(s.replace(/  /,' … '))}</button>`).join('')}</div></div><div class="card"><h4 style="margin-top:0">単語帳</h4>${Object.entries(WB).map(([k,v])=>`<div style="margin-bottom:4px"><b class="small">${k}</b><div class="wb">${v.split(' ').map(w=>`<button data-ins="${w} ">${w.replace('-',' ')}</button>`).join('')}</div></div>`).join('')}</div></div></div>`}
 function insert(txt){const ta=$('#en');const s=ta.selectionStart??ta.value.length,e2=ta.selectionEnd??s;const v=ta.value;let t=txt.replace('-',' ');const blank=t.indexOf('  ');if(/^[A-Z]/.test(t)&&v.slice(0,s).trim()&&!/[.!?]\s*$/.test(v.slice(0,s)))t=t[0].toLowerCase()+t.slice(1);const pre=v.slice(0,s)&&!/\s$/.test(v.slice(0,s))?' ':'';ta.value=v.slice(0,s)+pre+t.replace('  ',' ')+v.slice(e2);const pos=s+pre.length+(blank>=0?blank+1:t.length);ta.focus();ta.setSelectionRange(pos,pos);up()}
-function up(){const d=D();const e=S.ents[d]=S.ents[d]||{en:'',ja:'',topic:$('#topic').value};e.en=$('#en').value;e.ja=$('#ja').value;e.topic=$('#topic').value;if(!e.en.trim()&&!e.ja.trim())delete S.ents[d];save();clearTimeout(window._u);window._u=setTimeout(()=>{const ta=$('#en');const p=ta.selectionStart;const f=document.activeElement===ta;vWrite();const t2=$('#en');if(f){t2.focus();t2.setSelectionRange(p,p)}},700)}
+function up(){const d=D();const e=S.ents[d]=S.ents[d]||{en:'',ja:'',topic:$('#topic').value};e.en=$('#en').value;e.ja=$('#ja').value;e.topic=$('#topic').value;if(!e.en.trim()&&!e.ja.trim())delete S.ents[d];save();clearTimeout(window._u);window._u=setTimeout(()=>{if($('#en'))render()},700)}
 function streak(){let n=0,d=today();if(!S.ents[d])d=addD(d,-1);while(S.ents[d]&&n<999){n++;d=addD(d,-1)}return n}
 function vLog(){const ks=Object.keys(S.ents).sort();const all=new Set();const grow=[];const freq={};ks.forEach(k=>{words(S.ents[k].en).forEach(w=>{const l=lw(w);all.add(l);freq[l]=(freq[l]||0)+1});grow.push([k,all.size])});const tw=ks.reduce((a,k)=>a+words(S.ents[k].en).length,0);const STOP=new Set('i the a an to and was it is my we in at with of for so but me very he she they you this that are were on be will'.split(' '));const top=Object.entries(freq).filter(([w])=>!STOP.has(w)).sort((a,b)=>b[1]-a[1]).slice(0,16);
  const now=parseD(D());const y=now.getFullYear(),m=now.getMonth();const first=new Date(y,m,1).getDay();const nd=new Date(y,m+1,0).getDate();const mx=Math.max(1,...grow.map(g=>g[1]));
