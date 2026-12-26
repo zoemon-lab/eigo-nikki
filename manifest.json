@@ -1,0 +1,27 @@
+{
+  "name": "エイゴニッキ｜3行の英語日記と語数の記録",
+  "short_name": "エイゴニッキ",
+  "description": "日記を書く：今日のテーマ（週末・食べ物・部活・天気…）と、書き出しのヒント（Today I… / It was … / I felt … because … / Tomorrow I will …）。3行（3文）が目安。言いたいことを日本語",
+  "id": "/eigo-nikki/",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f4f6f8",
+  "theme_color": "#2563eb",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
